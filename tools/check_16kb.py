@@ -12,6 +12,11 @@ import zipfile
 REQUIRED = 0x4000  # 16 KB
 
 
+def is_elf(path):
+    with open(path, "rb") as f:
+        return f.read(4) == b"\x7fELF"
+
+
 def load_alignments(path):
     out = subprocess.run(
         ["readelf", "-lW", path], capture_output=True, text=True, check=True
@@ -30,6 +35,7 @@ def main(paths):
         return 2
     checked = 0
     bad = []
+    skipped = []
     for path in paths:
         with zipfile.ZipFile(path) as archive:
             for name in archive.namelist():
@@ -37,12 +43,19 @@ def main(paths):
                     continue
                 with tempfile.TemporaryDirectory() as tmp:
                     local = archive.extract(name, tmp)
+                    if not is_elf(local):
+                        # Some ".so" files (for example libpybundle.so) are zip
+                        # archives of Python files, not native code. Skip them.
+                        skipped.append(name)
+                        continue
                     aligns = load_alignments(local)
                 checked += 1
                 if not aligns or any(a < REQUIRED for a in aligns):
                     bad.append("%s (%s)" % (name, ", ".join(hex(a) for a in aligns) or "no LOAD segments"))
+    for name in skipped:
+        print("Skipped (not native code): " + name)
     if checked == 0:
-        print("FAILED: no arm64-v8a libraries found to check.")
+        print("FAILED: no arm64-v8a native libraries found to check.")
         return 1
     if bad:
         print("FAILED: these libraries are not 16 KB aligned:")
